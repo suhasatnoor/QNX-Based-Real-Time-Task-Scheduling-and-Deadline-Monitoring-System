@@ -1,0 +1,28 @@
+{
+  "aggregate_summary": [
+    {
+      "task_name": "SENSOR",
+      "completed_jobs": 20,
+      "deadline_misses": 0,
+      "avg_response_ms": 8.4,
+      "max_response_ms": 9.2,
+      "thread_id": 2
+    },
+    {
+      "task_name": "CONTROLLER",
+      "completed_jobs": 10,
+      "deadline_misses": 0,
+      "avg_response_ms": 28.9,
+      "max_response_ms": 31.4,
+      "thread_id": 3
+    },
+    {
+      "task_name": "LOGGER",
+      "completed_jobs": 4,
+      "deadline_misses": 0,
+      "avg_response_ms": 54.1,
+      "max_response_ms": 65.8,
+      "thread_id": 4
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+[
+  {
+    "task_name": "SENSOR",
+    "job_id": 1,
+    "scheduled_release_ns": 0,
+    "actual_start_ns": 210000,
+    "finish_ns": 8420000,
+    "deadline_ns": 100000000,
+    "deadline_missed": false,
+    "thread_id": 2
+  },
+  {
+    "task_name": "CONTROLLER",
+    "job_id": 1,
+    "scheduled_release_ns": 0,
+    "actual_start_ns": 8540000,
+    "finish_ns": 29150000,
+    "deadline_ns": 200000000,
+    "deadline_missed": false,
+    "thread_id": 3
+  },
+  {
+    "task_name": "LOGGER",
+    "job_id": 1,
+    "scheduled_release_ns": 0,
+    "actual_start_ns": 29290000,
+    "finish_ns": 66810000,
+    "deadline_ns": 500000000,
+    "deadline_missed": false,
+    "thread_id": 4
+  },
+  {
+    "task_name": "SENSOR",
+    "job_id": 2,
+    "scheduled_release_ns": 100000000,
+    "actual_start_ns": 100180000,
+    "finish_ns": 108410000,
+    "deadline_ns": 200000000,
+    "deadline_missed": false,
+    "thread_id": 2
+  },
+  {
+    "task_name": "CONTROLLER",
+    "job_id": 2,
+    "scheduled_release_ns": 200000000,
+    "actual_start_ns": 272320000,
+    "finish_ns": 418900000,
+    "deadline_ns": 400000000,
+    "deadline_missed": true,
+    "thread_id": 3
+  }
+]
