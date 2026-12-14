@@ -1,0 +1,166 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { LocalDataProvider } from '../src/services/DataProvider.ts';
+
+test('Normal mode deterministic simulation produces consistent schedulable dataset', () => {
+  const provider = new LocalDataProvider('NORMAL');
+  const ds = provider.getActiveDataset();
+  const stats = provider.getDeadlineStatistics(ds);
+
+  assert.equal(ds.operatingMode, 'SIMULATION');
+  assert.equal(ds.scenario, 'NORMAL');
+  assert.equal(ds.disclaimerBanner, 'ILLUSTRATIVE SIMULATION DATA — NOT MEASURED ON QNX');
+  assert.equal(stats.totalJobs, 34); // 20 SENSOR + 10 CONTROLLER + 4 LOGGER over 2000ms
+  assert.equal(stats.missedDeadlines, 0);
+  assert.equal(stats.configuredCpuDemandPct, 25); // 8% + 10% + 7% = 25%
+  assert.equal(stats.taskWithMostMisses, 'NONE');
+});
+
+test('Overload mode deterministic simulation hits 177% configured demand without blind all-miss marking', () => {
+  const provider = new LocalDataProvider('OVERLOAD');
+  const ds = provider.getActiveDataset();
+  const stats = provider.getDeadlineStatistics(ds);
+  const taskStats = provider.getTaskStatistics(ds);
+
+  assert.equal(stats.configuredCpuDemandPct, 177);
+  assert.equal(stats.totalJobs, 34);
+  // SENSOR (priority 30, 70/100ms) satisfies its deadlines while CONTROLLER/LOGGER miss
+  const sensor = taskStats.find((t) => t.task.id === 'SENSOR');
+  const controller = taskStats.find((t) => t.task.id === 'CONTROLLER');
+  assert.ok(sensor);
+  assert.ok(controller);
+  assert.equal(sensor.deadlineMisses, 0);
+  assert.ok(controller.deadlineMisses > 0);
+  assert.ok(stats.successfulJobs > 0);
+  assert.ok(stats.missedDeadlines > 0);
+});
+
+test('CSV import validates records, switches mode to QNX_LOG_DATA, and protects against accidental scenario overwrite', () => {
+  const provider = new LocalDataProvider('NORMAL');
+  const csv = [
+    'task_name,job_id,scheduled_release_ns,actual_start_ns,finish_ns,deadline_ns,deadline_missed,thread_id',
+    'SENSOR,1,0,200000,8200000,100000000,false,7',
+    'CONTROLLER,1,0,8300000,28500000,200000000,false,8',
+  ].join('\n');
+
+  const res = provider.importCSV(csv, 'qnx_run1.csv');
+  assert.equal(res.ok, true);
+  assert.equal(res.dataset.operatingMode, 'QNX_LOG_DATA');
+  assert.equal(res.dataset.disclaimerBanner, null);
+  assert.equal(res.dataset.jobs.length, 2);
+
+  // Attempting to switch simulation scenario without confirmation should block overwrite
+  const blocked = provider.switchSimulationScenario('OVERLOAD');
+  assert.equal(blocked.switched, false);
+  assert.equal(blocked.requiresConfirmation, true);
+  assert.equal(provider.getActiveDataset().operatingMode, 'QNX_LOG_DATA');
+
+  // With confirmation, switching succeeds
+  const allowed = provider.switchSimulationScenario('OVERLOAD', { confirmOverwrite: true });
+  assert.equal(allowed.switched, true);
+  assert.equal(provider.getActiveDataset().operatingMode, 'SIMULATION');
+});
+
+test('Validation rejects empty files, bad timestamps, unknown tasks, and duplicate job IDs', () => {
+  const provider = new LocalDataProvider('NORMAL');
+
+  assert.equal(provider.importCSV('').ok, false);
+  assert.equal(provider.importJSON('   ').ok, false);
+  assert.equal(provider.importJSON('{bad json').ok, false);
+
+  // Unknown task
+  const unknownRes = provider.importJSON(
+    JSON.stringify([
+      {
+        task_name: 'NETWORK',
+        job_id: 1,
+        scheduled_release_ns: 0,
+        actual_start_ns: 100,
+        finish_ns: 500,
+        deadline_ns: 1000,
+        deadline_missed: false,
+      },
+    ])
+  );
+  assert.equal(unknownRes.ok, false);
+  assert.equal(unknownRes.validation.issues[0]?.code, 'UNKNOWN_TASK');
+
+  // Inverted timestamp (finish_ns < actual_start_ns)
+  const badTsRes = provider.importJSON(
+    JSON.stringify([
+      {
+        task_name: 'SENSOR',
+        job_id: 1,
+        scheduled_release_ns: 1000,
+        actual_start_ns: 2000,
+        finish_ns: 1500,
+        deadline_ns: 5000,
+        deadline_missed: false,
+      },
+    ])
+  );
+  assert.equal(badTsRes.ok, false);
+  assert.equal(badTsRes.validation.issues[0]?.code, 'INVALID_TIMESTAMP');
+
+  // Duplicate (task_name, job_id)
+  const dupRes = provider.importJSON(
+    JSON.stringify([
+      {
+        task_name: 'SENSOR',
+        job_id: 1,
+        scheduled_release_ns: 0,
+        actual_start_ns: 100,
+        finish_ns: 500,
+        deadline_ns: 100000,
+        deadline_missed: false,
+      },
+      {
+        task_name: 'SENSOR',
+        job_id: 1,
+        scheduled_release_ns: 100000,
+        actual_start_ns: 100100,
+        finish_ns: 100500,
+        deadline_ns: 200000,
+        deadline_missed: false,
+      },
+    ])
+  );
+  assert.equal(dupRes.ok, true);
+  assert.equal(dupRes.validation.acceptedRecords, 1);
+  assert.equal(dupRes.validation.rejectedRecords, 1);
+  assert.ok(dupRes.validation.issues.some((i) => i.code === 'DUPLICATE_JOB_ID'));
+});
+
+test('Aggregate JSON sets isAggregateOnly without fabricating job records, and CSV export round-trips', () => {
+  const provider = new LocalDataProvider('NORMAL');
+  const aggRes = provider.importJSON(
+    JSON.stringify({
+      aggregate_summary: [
+        {
+          task_name: 'SENSOR',
+          completed_jobs: 10,
+          deadline_misses: 0,
+          avg_response_ms: 8.5,
+          max_response_ms: 9.2,
+          thread_id: 2,
+        },
+      ],
+    }),
+    'agg.json'
+  );
+  assert.equal(aggRes.ok, true);
+  assert.equal(aggRes.dataset.isAggregateOnly, true);
+  assert.equal(aggRes.dataset.jobs.length, 0);
+
+  const stats = provider.getTaskStatistics(aggRes.dataset);
+  const sensor = stats.find((s) => s.task.id === 'SENSOR');
+  const logger = stats.find((s) => s.task.id === 'LOGGER');
+  assert.equal(sensor?.completedJobs, 10);
+  assert.equal(logger?.health, 'NOT AVAILABLE');
+
+  // Export CSV works on normal dataset
+  const simProvider = new LocalDataProvider('NORMAL');
+  const csv = simProvider.exportCSV();
+  const lines = csv.split('\n');
+  assert.equal(lines.length, 35); // header + 34 jobs
+});
